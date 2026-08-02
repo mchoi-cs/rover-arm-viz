@@ -1,0 +1,8 @@
+# Runtime for the standalone dashboard preview (mservo_gui_web.py --demo).
+# ROS 2 (rclpy, std_msgs) is deliberately NOT listed: the GUI falls back to a
+# local loopback bus when it cannot import ROS, which is what makes the no-arm
+# demo possible on any laptop.
+nicegui>=2.0
+
+# Tests only.
+pytest>=7.0

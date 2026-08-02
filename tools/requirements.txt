@@ -1,0 +1,6 @@
+# Verification scripts only (URDF-vs-CAD registration and plots).
+# Not needed to run the dashboard.
+numpy
+trimesh
+scipy
+matplotlib

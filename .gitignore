@@ -1,0 +1,58 @@
+# ── Unity ────────────────────────────────────────────────────────────────────
+# Everything Unity regenerates from Assets/ + ProjectSettings/. Never commit.
+unity/**/[Ll]ibrary/
+unity/**/[Tt]emp/
+unity/**/[Oo]bj/
+unity/**/[Ll]ogs/
+unity/**/[Uu]ser[Ss]ettings/
+unity/**/[Mm]emoryCaptures/
+unity/**/[Rr]ecordings/
+unity/**/[Bb]uild/
+unity/**/[Bb]uilds/
+unity/**/.vs/
+unity/**/Assets/AssetStoreTools*
+unity/**/Assets/Plugins/Editor/JetBrains*
+
+# Unity generates these from the .asmdef/package set; they are not sources.
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+sysinfo.txt
+*.unitypackage
+crashlytics-build.properties
+
+# ── Blender ──────────────────────────────────────────────────────────────────
+# Numbered autosaves. The .blend files themselves are tracked (via LFS).
+*.blend1
+*.blend2
+*.blend[0-9]*
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.venv-*/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# ── Scratch ──────────────────────────────────────────────────────────────────
+.DS_Store
+*.swp
+*.log
+/scratch/
+
+# ── Agent config ─────────────────────────────────────────────────────────────
+# Rules/skills/plans are local tooling and must never be committed.
+.cursor/
