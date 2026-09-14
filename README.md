@@ -1,110 +1,72 @@
 # rover-arm-viz
 
-A live 3D viewport for the UOR rover's robotic arm, embedded in the existing
-NiceGUI web dashboard, so the arm's motion can be demonstrated without the
-physical arm, the Arduino, or a running ROS graph.
+Operator GUIs + open-loop 3D viewport for the **UOR25 rover arm** — joint-space velocity teleop from a laptop (or over SSH) down to an Arduino Mega.
 
-This is a **personal sandbox repo**. It holds the Unity project, the Blender
-sources, the published WebGL build, and a working copy of the GUI code. See
-[Relationship to `rover_workspace`](#relationship-to-rover_workspace) below —
-that section matters, please read it before editing anything under `gui/`.
+![Demo: NiceGUI web dashboard jogging joints (no ROS)](docs/demo.gif)
 
-## Why this exists
+**Try without hardware or ROS:**
 
-The arm's command bus (`/arm_cmd`) only carries **velocities**:
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r gui/requirements.txt
+cd gui && python3 mservo_gui_web.py --demo
+# → http://localhost:8080
+```
+
+> Open-loop command mirror, not ground truth: the viewport shows what the arm was *told* to do. Real feedback is incomplete on the bus today (only some joints have encoders; `m_router` mostly logs `f;` frames).
+
+**Related:** browser kinematics twin → [robotic-arm-simulator](https://github.com/mchoi-cs/robotic-arm-simulator) (three.js + Blender armature).
+
+---
+
+## What this is
+
+The arm’s command bus (`/arm_cmd`) carries **velocities**, not poses:
 
 ```
 S;<TW>;<WP>;<WR>;<EE>;<SL>;<EL>;!
 ```
 
-and `m_router` currently only *logs* the arm's `f;` position feedback rather
-than republishing it. So nothing on the bus says where the arm actually is.
-The existing dashboard reflects this honestly: its joint bars show commanded
-velocity, and hold at (say) 70% indefinitely while a joint is jogged.
+This repo packages:
 
-`arm_sim.py` closes that gap by integrating commanded velocity into joint
-angles over time, and the viewport renders those angles.
+| Piece | Role |
+| --- | --- |
+| `gui/mservo_protocol.py` | Single source of truth for the wire grammar (pure Python) |
+| `gui/mservo_gui_term.py` | Full-redraw terminal operator UI (ROS 2) |
+| `gui/mservo_gui_web.py` | NiceGUI browser dashboard (+ `--demo` loopback) |
+| `gui/arm_sim.py` | Integrates commanded velocities → joint angles for the viewport |
+| `gui/m_router.py` | `/arm_cmd` → serial → Arduino Mega |
+| `unity/` `blender/` `webgl/` | Rig + published WebGL build the dashboard can serve |
+| `tools/` `docs/` | URDF↔CAD verification (~2.7 mm median) |
 
-**This makes the viewport an open-loop command mirror, not ground truth.** It
-shows what the arm was *told* to do. It will drift from reality, because only
-TW and WP have encoders, SL and EL are linear actuators driving revolute joints
-(so constant velocity is not constant angular rate), and the arm may be stalled
-or limited without the mirror knowing. Label it as such wherever it is shown.
-
-## Layout
-
-| Path       | Contents                                                            |
-| ---------- | ------------------------------------------------------------------- |
-| `gui/`     | Working copy of the web + terminal GUI and the joint integrator      |
-| `unity/`   | Unity project — URDF-imported arm rig and the `ArmRig` driver script |
-| `blender/` | `.blend` sources for the rig and decimated visual meshes (Git LFS)   |
-| `webgl/`   | Published WebGL build, the artifact the dashboard serves (Git LFS)   |
-| `docs/`    | Verification results                                                 |
-| `tools/`   | One-off scripts used to verify the URDF against the CAD              |
+This is a **personal sandbox**. `gui/` is a working copy of code that also lives under `rover_workspace` — see [Relationship to rover_workspace](#relationship-to-rover_workspace) before editing both.
 
 ## Architecture
 
-Four layers, each testable without the others:
+```
+GUI (term | web) ──publish──> /arm_cmd ──> m_router ──serial──> Arduino Mega
+        ^                        |
+        └──── subscribe (mirror) ┘
 
-1. **`gui/arm_sim.py`** — pure Python. Integrates velocities into six joint
-   angles, applies the URDF travel limits, emits them as a CSV string.
-   No ROS, no NiceGUI, no renderer.
-2. **Unity `ArmRig.SetJoints(string csv)`** — a dumb renderer. Receives six
-   radians, writes six local rotations. Knows nothing about the protocol.
-3. **Transport** — the dashboard serves the WebGL build same-origin and calls
-   `unityInstance.SendMessage(...)` over the NiceGUI browser connection. No
-   second server, no extra port, no ROS-TCP-Connector.
-4. **`gui/mservo_gui_web.py`** — the viewport panel and the existing 10 Hz tick.
+demo mode: same GUI, local loopback bus, no ROS / no arm
+```
 
-The reason the split falls this way: a Unity WebGL rebuild takes minutes, so
-anything we expect to *tune* (joint mapping, velocity scale, direction signs)
-lives in Python where it stays hot-reloadable. Unity only gets rebuilt when the
-model itself changes.
+Four layers, each testable alone:
 
-## Verification
+1. **`arm_sim.py`** — pure Python integrator (limits, mapping, rates)
+2. **Unity `ArmRig.SetJoints`** — dumb renderer (six radians → six rotations)
+3. **Transport** — NiceGUI serves WebGL same-origin; `SendMessage(...)` (no extra port)
+4. **`mservo_gui_web.py`** — dashboard + 10 Hz tick
 
-The rig was not built by hand. `rover_workspace/src/arm_urdf/` already contains
-a SolidWorks-exported URDF with 7 links and 6 joints, and it was confirmed to
-still match the current UOR25 CAD export before any of this was built.
-
-Method: the OBJ and the URDF share neither a world origin nor an up-axis, so
-`tools/fit3.py` solves for the base placement and all six joint angles together,
-then measures each link's surface against the CAD.
-
-| Link | Median error | Link | Median error |
-| ---- | ------------ | ---- | ------------ |
-| L1   | 1.8 mm       | L5   | 3.4 mm       |
-| L2   | 2.1 mm       | L6   | 5.3 mm       |
-| L3   | 2.8 mm       | L7   | 2.5 mm       |
-| L4   | 3.3 mm       |      |              |
-
-Overall median 2.7 mm, RMS 8.8 mm, on an arm roughly 900 mm extended — that is
-tessellation-level agreement. **The URDF is current.**
+Tune mapping/scale in Python (hot-reloadable). Rebuild Unity only when the model changes.
 
 ![URDF registered onto CAD](docs/overlay.png)
 
-Colours are URDF links, grey is the CAD. The only grey left uncovered is the
-pedestal below the mounting plate, which the URDF does not model and which does
-not move.
+![arm_sim command trace](docs/trace.png)
 
-The CAD is posed at roughly q1 −4°, q2 +26°, q3 +130°, q4 +28°, q5 −22°,
-q6 −50°. Unity's URDF Importer will drop the arm in at *zero* pose, which looks
-nothing like the CAD screenshot. That is expected.
+## Quick start
 
-`tools/` scripts contain absolute paths to a local checkout and need their
-path constants edited before they will run elsewhere.
-
-## Integrator behaviour
-
-`tools/demo_trace.py` replays a keystroke sequence through the real protocol
-functions and the same loopback the dashboard's `--demo` mode uses:
-
-![arm_sim trace](docs/trace.png)
-
-Joints ramp while a velocity is on the bus, hold when zeroed, and freeze on
-e-stop.
-
-## Running the dashboard with no arm and no ROS
+### Web dashboard (demo, no ROS/arm)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -112,66 +74,106 @@ pip install -r gui/requirements.txt
 cd gui && python3 mservo_gui_web.py --demo
 ```
 
-Then open <http://localhost:8080>. Tested on NiceGUI 3.6.1.
+Open <http://localhost:8080>. Tested on NiceGUI 3.6.1+.
 
-Keyboard: lowercase jogs negative, uppercase positive — `a` tower, `s` wrist
-pitch, `d` wrist roll, `f` end effector, `g` shoulder, `h` elbow. `0` zero
-velocities, `SPACE` e-stop, `1`–`4` steppers, `k` set0, `v` verbose, arrow
-up/down speed.
-
-Tests:
+### Tests
 
 ```bash
 pip install pytest && python3 -m pytest gui/test_arm_sim.py -q
 ```
 
+### Keyboard (web + term)
+
+| Keys | Joint |
+| --- | --- |
+| `a` / `A` | TW tower |
+| `s` / `S` | WP wrist pitch |
+| `d` / `D` | WR wrist roll |
+| `f` / `F` | EE end effector |
+| `g` / `G` | SL shoulder |
+| `h` / `H` | EL elbow |
+| `0` | zero velocities |
+| `SPACE` | e-stop |
+| `1`–`4` | stepper enables |
+| `↑` / `↓` | speed |
+
+Lowercase = negative direction, uppercase = positive.
+
+### Real ROS (on the rover stack)
+
+```bash
+ros2 run robotic_arm_controls mservo_gui_web
+ros2 run robotic_arm_controls mservo_gui_term
+```
+
+Canonical package path (when upstream):  
+`rover_workspace/src/robotic_arm_controls/...`
+
+Optional:
+
+```bash
+export MSERVO_UNITY_BUILD=/path/to/rover-arm-viz/webgl
+```
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `gui/` | Protocol, term GUI, web GUI, integrator, router, tests |
+| `unity/` | URDF-imported arm rig + `ArmRig` driver |
+| `blender/` | `.blend` sources (Git LFS) |
+| `webgl/` | Published WebGL build for the dashboard (Git LFS) |
+| `docs/` | Verification images |
+| `tools/` | URDF↔CAD fit / overlay scripts |
+
+## Verification
+
+The URDF was checked against the current UOR25 CAD (not hand-eyeballed).  
+`tools/fit3.py` solves base placement + six joint angles, then measures link surfaces.
+
+| Link | Median error | Link | Median error |
+| --- | --- | --- | --- |
+| L1 | 1.8 mm | L5 | 3.4 mm |
+| L2 | 2.1 mm | L6 | 5.3 mm |
+| L3 | 2.8 mm | L7 | 2.5 mm |
+| L4 | 3.3 mm | | |
+
+Overall median **2.7 mm**, RMS 8.8 mm, on an ~900 mm extended arm — tessellation-level agreement. **The URDF is current.**
+
+See `docs/overlay.png`, `docs/compare.png`, `docs/trace.png`.  
+`tools/` scripts may contain absolute paths; edit constants before running elsewhere.
+
 ## Known-unresolved
 
-These are guesses or open questions, not settled facts:
+Honest gaps (not settled):
 
-- **Joint mapping.** `q1`=TW, `q2`=SL, `q3`=EL, `q4`=WP, `q5`=WR, `q6`=EE is
-  inferred from URDF geometry, not confirmed against the firmware. The arm has
-  a known parked remap task. Re-mappable at runtime via `ArmSim.set_mapping()`.
-- **Velocity scale.** The degrees/second that a multiplier of 1.0 represents has
-  never been measured. Current values are placeholders that merely look
-  plausible. Tune with `ArmSim.set_rate()`.
-- **Velocity units are inconsistent on the bus.** `mservo_protocol`'s docstring
-  documents `S;1024;-1024;...`, but `mservo_gui_web.jog()` emits fractional
-  multipliers (0.40–1.00). Both can appear on `/arm_cmd`. `arm_sim` normalises
-  by a configurable `full_scale` and clamps to ±1 so a stray `S;1024` renders as
-  full speed rather than 1024× too fast. **The underlying inconsistency is not
-  fixed** — it affects the real arm, not just the viewport, and the firmware is
-  the authority on which convention is correct.
-- **Gripper.** `q6` drives a single link (`L7`); the model has one jaw, not two.
+- **Joint mapping** — `q1`=TW … `q6`=EE inferred from URDF geometry; firmware remap task still parked. Runtime: `ArmSim.set_mapping()`.
+- **Velocity scale** — deg/s for multiplier `1.0` never measured on hardware. Tune: `ArmSim.set_rate()`.
+- **Velocity units on the bus** — docs mention `S;1024;...` style, GUI jogs emit fractional multipliers; both can appear. `arm_sim` normalises/clamps; firmware is authority.
+- **Gripper** — `q6` drives one jaw link (`L7`), not two.
 
 ## Relationship to `rover_workspace`
 
-`gui/` is a **copy**, not the canonical source. The real home for that code is:
+`gui/` is a **copy**, not the canonical ROS package source:
 
 ```
 rover_workspace/src/robotic_arm_controls/robotic_arm_controls/
 rover_workspace/src/robotic_arm_controls/test/
 ```
 
-Two copies of the same file will drift. The convention to avoid that:
+Convention:
 
-- Iterate here while the viewport is experimental.
-- Port finished work back to `rover_workspace` as a reviewable change.
-- Once it is upstream, `rover_workspace` becomes canonical and this copy is a
-  read-only mirror refreshed from it.
+- Iterate here while the viewport / demo path is experimental
+- Port finished work back to `rover_workspace` as a reviewable change
+- Then treat workspace as canonical; refresh this mirror from it
 
 Never edit both sides in the same sitting.
 
-`unity/`, `blender/`, and `webgl/` stay here permanently. They are large binary
-artifacts that do not belong in the ROS workspace, and the dashboard reads the
-build path from an environment variable so it degrades to a placeholder card
-when the build is absent. A teammate who clones `rover_workspace` without this
-repo still gets a working dashboard.
+`unity/`, `blender/`, and `webgl/` stay here permanently (large binaries; dashboard degrades to a placeholder if the WebGL build is missing).
 
 ## Git LFS
 
-Binary assets are LFS-tracked (see `.gitattributes`). Install it before cloning
-or committing, or raw bytes end up in history and need a rewrite to remove:
+Binary assets are LFS-tracked (`.gitattributes`). Before clone/commit:
 
 ```bash
 brew install git-lfs && git lfs install
